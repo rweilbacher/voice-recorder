@@ -31,6 +31,13 @@ jobs:
           java-version: 21
           cache: gradle
 
+      # The Android version that Robolectric downloads while the tests run.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: robolectric-
+
       # A release gets the next free version. Other builds get the latest one, so that they install over it.
       - name: Choose the version
         id: version

@@ -49,7 +49,11 @@ android {
         dex.useLegacyPackaging = true
     }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Robolectric downloads Android while the tests run. Maven Central often refuses that on GitHub, so this uses Google's copy of it.
+        unitTests.all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
+    }
 }
 
 dependencies {
