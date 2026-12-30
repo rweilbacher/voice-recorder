@@ -31,7 +31,7 @@ jobs:
           java-version: 21
           cache: gradle
 
-      # Robolectric downloads Android itself while the tests run, and a failed download would stop a release.
+      # The Android version that Robolectric downloads while the tests run.
       - uses: actions/cache@v6
         with:
           path: ~/.m2/repository/org/robolectric
