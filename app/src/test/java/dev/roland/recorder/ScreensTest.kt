@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.roland.recorder.audio.Mic
@@ -20,6 +21,7 @@ import dev.roland.recorder.ui.RecorderScreen
 import dev.roland.recorder.ui.RecorderTheme
 import dev.roland.recorder.ui.UiActions
 import dev.roland.recorder.ui.UiState
+import dev.roland.recorder.update.UpdateState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -142,6 +144,28 @@ class ScreensTest {
         rule.onNodeWithText("Cancel").performClick()
         assertEquals(1, cancelled)
         shot("best")
+    }
+
+    @Test fun findsTheUpdateButton() {
+        var updates = 0
+        show(base.copy(update = UpdateState("0.8")), object : UiActions { override fun update() { updates++ } })
+        rule.onNodeWithText("Update now").assertDoesNotExist()
+        rule.onNodeWithContentDescription("App update").performClick()
+        rule.onNodeWithText("Update now").performClick()
+        assertEquals(1, updates)
+        shot("update")
+    }
+
+    @Test @Config(qualifiers = "w340dp-h640dp") fun offersANewVersion() {
+        show(base.copy(update = UpdateState("0.8", "0.9")))
+        rule.onNodeWithText("Update now").assertExists()
+        shot("update-available")
+    }
+
+    @Test @Config(qualifiers = "+night") fun downloadsTheUpdate() {
+        show(base.copy(update = UpdateState("0.8", "0.9", UpdateState.Step.Downloading, .42f)))
+        rule.onNodeWithText("Update now").assertDoesNotExist()
+        shot("updating")
     }
 
     @Test fun recording() {

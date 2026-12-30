@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -99,6 +100,7 @@ import dev.roland.recorder.data.RecordingStore
 import dev.roland.recorder.transcribe.SpeechModel
 import dev.roland.recorder.transcribe.Transcript
 import dev.roland.recorder.transcribe.TranscriptKey
+import dev.roland.recorder.update.UpdateState
 import java.time.LocalDate
 import java.util.Locale
 
@@ -114,6 +116,7 @@ data class UiState(
     val readyModels: Set<SpeechModel> = SpeechModel.entries.toSet(),
     /** Best versions that are being made, by recording id, and how far they are from 0 to 1. */
     val improving: Map<Long, Float> = emptyMap(),
+    val update: UpdateState = UpdateState(),
 )
 
 interface UiActions {
@@ -134,6 +137,7 @@ interface UiActions {
     fun share(item: Recording) {}
     fun sendToDrive(item: Recording) {}
     fun saveCopy(item: Recording) {}
+    fun update() {}
     fun chooseModel(model: SpeechModel) {}
     fun transcribe(item: Recording, model: SpeechModel) {}
     fun cancelTranscription(item: Recording, model: SpeechModel) {}
@@ -204,6 +208,7 @@ private fun Library(state: UiState, actions: UiActions, onRename: (Recording) ->
     val p = LocalPalette.current
     val items = state.items ?: return Spacer(modifier)
     val listState = rememberLazyListState()
+    var askedForUpdate by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.open?.id, state.open?.justSaved) { if (state.open?.justSaved == true) listState.animateScrollToItem(0) }
     val groups = remember(items) { items.groupBy { Names.date(it.name) ?: "Other" } }
     val today = LocalDate.now().toString()
@@ -215,7 +220,16 @@ private fun Library(state: UiState, actions: UiActions, onRename: (Recording) ->
         ),
     ) {
         item("title") {
-            Text("Recordings", Modifier.padding(horizontal = 12.dp), p.ink, 32.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("Recordings", color = p.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
+                // A new version shows up by itself, so then there is nothing to open.
+                if (state.update.available == null) IconButton({ askedForUpdate = !askedForUpdate }) {
+                    Glyph(R.drawable.ic_update, p.soft, label = "App update")
+                }
+            }
+        }
+        if (askedForUpdate || state.update.available != null || state.update.step != null) item("update") {
+            UpdateCard(state.update, actions::update, Modifier.animateItem())
         }
         if (items.isEmpty()) item("empty") {
             Text(

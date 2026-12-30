@@ -23,7 +23,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.roland.recorder.audio.Mic
 import dev.roland.recorder.audio.Sound
 import dev.roland.recorder.audio.RecordingState.Phase
@@ -33,6 +36,7 @@ import dev.roland.recorder.ui.RecorderScreen
 import dev.roland.recorder.ui.RecorderTheme
 import dev.roland.recorder.ui.UiActions
 import dev.roland.recorder.ui.UiState
+import dev.roland.recorder.update.UpdateRequest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -42,6 +46,22 @@ class MainActivity : ComponentActivity() {
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (!hasMic()) vm.say(NO_MIC)
         else if (recordAfterPermission) vm.startRecording()
+    }
+
+    private val allowInstalling = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (packageManager.canRequestPackageInstalls()) vm.update()
+    }
+
+    private fun handle(request: UpdateRequest) {
+        try {
+            when (request) {
+                UpdateRequest.AllowInstalling ->
+                    allowInstalling.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+                is UpdateRequest.Confirm -> startActivity(request.intent)
+            }
+        } catch (_: ActivityNotFoundException) {
+            vm.say("This phone doesn't let apps install updates")
+        }
     }
 
     private fun hasMic() =
@@ -60,6 +80,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch {
+            // Android ignores these while the app isn't on the screen.
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.updateRequests.collect(::handle) }
+        }
         setContent {
             RecorderTheme {
                 val items by vm.items.collectAsStateWithLifecycle()
@@ -72,6 +96,7 @@ class MainActivity : ComponentActivity() {
                 val transcripts by vm.transcripts.collectAsStateWithLifecycle()
                 val speechModel by vm.speechModel.collectAsStateWithLifecycle()
                 val readyModels by vm.readyModels.collectAsStateWithLifecycle()
+                val update by vm.update.collectAsStateWithLifecycle()
                 val snackbar = remember { SnackbarHostState() }
                 val scope = rememberCoroutineScope()
 
@@ -115,6 +140,7 @@ class MainActivity : ComponentActivity() {
                         override fun share(item: Recording) = vm.share(item, toDrive = false)
                         override fun sendToDrive(item: Recording) = vm.share(item, toDrive = true)
                         override fun saveCopy(item: Recording) = vm.saveCopy(item)
+                        override fun update() = vm.update()
                         override fun chooseModel(model: SpeechModel) = vm.chooseModel(model)
                         override fun transcribe(item: Recording, model: SpeechModel) = vm.transcribe(item, model)
                         override fun cancelTranscription(item: Recording, model: SpeechModel) = vm.cancelTranscription(item, model)
@@ -122,7 +148,7 @@ class MainActivity : ComponentActivity() {
                         override fun sendToClaude(item: Recording, model: SpeechModel) = vm.shareText(item, model, toClaude = true)
                     }
                 }
-                RecorderScreen(UiState(items, open, playback, mic, soundCheck, recording, transcripts, speechModel, readyModels, improving), actions, snackbar)
+                RecorderScreen(UiState(items, open, playback, mic, soundCheck, recording, transcripts, speechModel, readyModels, improving, update), actions, snackbar)
             }
         }
     }

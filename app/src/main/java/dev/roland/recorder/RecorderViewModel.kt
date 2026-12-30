@@ -16,6 +16,7 @@ import dev.roland.recorder.data.Recording
 import dev.roland.recorder.transcribe.SpeechModel
 import dev.roland.recorder.transcribe.Transcript
 import dev.roland.recorder.transcribe.TranscriptKey
+import dev.roland.recorder.update.UpdateState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,6 +87,9 @@ class RecorderViewModel(app: Application) : AndroidViewModel(app) {
     /** The model that new transcriptions use. */
     val speechModel = _speechModel.asStateFlow()
 
+    val update = recorder.updater.state
+    val updateRequests = recorder.updater.requests
+
     private var loadJob: Job? = null
 
     private var stored: List<Recording>? = null
@@ -110,7 +114,10 @@ class RecorderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         viewModelScope.launch { reload() }
+        recorder.updater.checkIfOverdue()
     }
+
+    fun update() = recorder.updater.update()
 
     private suspend fun reload() = reloading.withLock {
         var saves: List<Save>
@@ -161,6 +168,8 @@ class RecorderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startRecording() {
+        // The recording would be cut off when Android closes the app.
+        if (update.value.step == UpdateState.Step.Installing) return say("Installing the update. You can record right after.")
         player.close()
         closeRecording()
         viewModelScope.launch {
