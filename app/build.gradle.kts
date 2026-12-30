@@ -11,8 +11,9 @@ android {
         applicationId = "dev.roland.recorder"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.8"
+        versionName = providers.gradleProperty("appVersion").get()
+        // 0.8.1 becomes 8001, so a higher version always has a higher code.
+        versionCode = versionName!!.split('.').map(String::toInt).let { it[0] * 1_000_000 + it[1] * 1000 + it.getOrElse(2) { 0 } }
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

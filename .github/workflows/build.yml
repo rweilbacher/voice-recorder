@@ -1,10 +1,9 @@
 name: Build
 
-# Every push is tested and built. Pushing a version tag, such as v0.8, also publishes a release with the APK.
+# Every push is tested and built. On the default branch, it is also published as a release, which the app then offers as an update.
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -12,12 +11,17 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      release: ${{ env.RELEASE }}
+      version: ${{ steps.version.outputs.version }}
+    env:
+      RELEASE: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v7
 
@@ -27,14 +31,21 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - name: Check that the tag matches the app's version
-        if: github.ref_type == 'tag'
+      # A release gets the next free version. Other builds get the latest one, so that they install over it.
+      - name: Choose the version
+        id: version
         run: |
-          version=$(sed -nE 's/.*versionName = "(.+)".*/\1/p' app/build.gradle.kts)
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME, but versionName in app/build.gradle.kts is $version."
-            exit 1
+          base=$(sed -n 's/^appVersion=//p' gradle.properties)
+          latest=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*/v##' | grep -xE "${base//./\\.}(\.[0-9]+)?" | sort -V | tail -1 || true)
+          if [ "$RELEASE" != true ] || [ -z "$latest" ]; then
+            version=${latest:-$base}
+          elif [ "$latest" = "$base" ]; then
+            version=$base.1
+          else
+            version=$base.$((${latest##*.} + 1))
           fi
+          echo "Version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Add the signing key
         env:
@@ -42,7 +53,7 @@ jobs:
         run: |
           if [ -n "$SIGNING_KEY_BASE64" ]; then
             echo "$SIGNING_KEY_BASE64" | base64 --decode > app/prototype.jks
-          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+          elif [ "$RELEASE" = true ]; then
             echo "::error::A release needs the SIGNING_KEY_BASE64 secret. Without it, the APK can't update an installed app."
             exit 1
           else
@@ -50,19 +61,21 @@ jobs:
           fi
 
       - name: Test
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest "-PappVersion=${{ steps.version.outputs.version }}"
 
       - name: Build the APK
+        env:
+          version: ${{ steps.version.outputs.version }}
         run: |
-          ./gradlew :app:assembleRelease
-          version=$(jq -r '.elements[0].versionName' app/build/outputs/apk/release/output-metadata.json)
+          ./gradlew :app:assembleRelease "-PappVersion=$version"
           name="recorder-$version.apk"
-          [ "$GITHUB_REF_TYPE" = tag ] || name="recorder-$version-${GITHUB_SHA::7}.apk"
+          [ "$RELEASE" = true ] || name="recorder-$version-${GITHUB_SHA::7}.apk"
           mkdir dist
           cp app/build/outputs/apk/release/app-release.apk "dist/$name"
 
-      - name: Show who signed the APK
+      - name: Show the APK's version and signature
         run: |
+          jq -c '.elements[0] | {versionName, versionCode}' app/build/outputs/apk/release/output-metadata.json
           tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           "$tools/apksigner" verify --print-certs dist/*.apk
 
@@ -80,7 +93,7 @@ jobs:
           if-no-files-found: ignore
 
   release:
-    if: github.ref_type == 'tag'
+    if: needs.build.outputs.release == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -89,20 +102,13 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
-      # The release already exists when it was written by hand on GitHub, which also creates the tag.
+      # The app finds updates through the latest release, so this can't be a draft or pre-release.
       - name: Publish the release
-        run: |
-          apk=$(basename dist/*.apk)
-          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" "dist/$apk" --verify-tag --title "Recorder ${GITHUB_REF_NAME#v}" --generate-notes
-          elif gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -qxF "$apk"; then
-            echo "::notice::The release already has $apk, so it was left as it is."
-          else
-            gh release upload "$GITHUB_REF_NAME" "dist/$apk"
-          fi
+        run: gh release create "v$VERSION" "dist/recorder-$VERSION.apk" --target "$GITHUB_SHA" --title "Recorder $VERSION" --generate-notes --latest
